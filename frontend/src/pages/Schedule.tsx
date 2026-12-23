@@ -1,2 +1,247 @@
-import {useState} from 'react';import type {DB,User,Lesson} from '../types';import {dateAt,nameOf,conflicts} from '../api/demo';
-export default function Schedule({db,update,user,runId}:{db:DB;update:(d:DB)=>void;user:User;runId:number}){const [week,setWeek]=useState(0),[filter,setFilter]=useState('groups'),[id,setId]=useState(1),[selected,setSelected]=useState<number|null>(null),[date,setDate]=useState(dateAt(0)),[slot,setSlot]=useState(1),[room,setRoom]=useState(1),[msg,setMsg]=useState('');const run=user.role==='planner'?db.runs.find(r=>r.id===runId)??db.runs.find(r=>!r.isApproved)??db.runs.find(r=>r.isApproved):db.runs.find(r=>r.isApproved);if(!run)return <p>Нет доступного расписания.</p>;const editable=user.role==='planner'&&!run.isApproved;const dates=Array.from({length:6},(_,i)=>dateAt(week*7+i));const visible=(l:Lesson)=>{const w=db.loads.find(w=>w.id===l.workloadId);return user.role==='teacher'?w?.teacherId===user.teacherId:filter==='groups'?w?.groupIds.includes(id):filter==='teachers'?w?.teacherId===id:l.roomId===id};const title=(l:Lesson)=>nameOf(db,'disciplines',db.loads.find(w=>w.id===l.workloadId)?.disciplineId??null);const edit=(l:Lesson,d=l.lessonDate??dates[0],s=l.timeSlotId??1)=>{setSelected(l.id);setDate(d);setSlot(s);setRoom(l.roomId??1);setMsg('')};const change=(l:Lesson)=>update({...db,runs:db.runs.map(r=>r.id===run.id?{...r,lessons:r.lessons.map(x=>x.id===l.id?l:x)}:r)});const lesson=run.lessons.find(l=>l.id===selected);const candidate=lesson?{...lesson,lessonDate:date,timeSlotId:slot,roomId:room}:null;const problems=candidate?conflicts(db,run,candidate):[];const slotsFor=(d:string)=>db.catalogs['time-slots'].filter(s=>s.dayOfWeek===(db.catalogs.calendar.find(c=>c.dayDate===d)?.worksAsDay??(new Date(d+'T00:00:00Z').getUTCDay()||7)));return <><div className="heading"><div><h1>{user.role==='teacher'?'Моё расписание':'Расписание занятий'}</h1><p>Вариант №{run.id} · {run.isApproved?'Утверждённое':'Черновик'}</p></div></div><div className="toolbar"><button className="secondary" onClick={()=>{setWeek(w=>Math.max(0,w-1));setSelected(null)}}>←</button><strong>{dates[0]} — {dates[5]}</strong><button className="secondary" onClick={()=>{setWeek(w=>Math.min(19,w+1));setSelected(null)}}>→</button>{user.role!=='teacher'&&<><select value={filter} onChange={e=>{setFilter(e.target.value);setId(1)}}><option value="groups">По группам</option><option value="teachers">По преподавателям</option><option value="rooms">По аудиториям</option></select><select value={id} onChange={e=>setId(Number(e.target.value))}>{db.catalogs[filter].map(r=><option key={r.id} value={r.id}>{nameOf(db,filter,r.id)}</option>)}</select></>}</div><div className="scheduleWrap"><table className="schedule"><thead><tr><th>Пара</th>{dates.map((d,i)=><th key={d}>{['Пн','Вт','Ср','Чт','Пт','Сб'][i]}<br/>{d.slice(8)}.{d.slice(5,7)}</th>)}</tr></thead><tbody>{Array.from({length:6},(_,p)=><tr key={p}><th>{p+1}<small>{db.catalogs['time-slots'].find(s=>s.pairNumber===p+1)?.startTime}</small></th>{dates.map(d=>{const s=slotsFor(d).find(s=>s.pairNumber===p+1);return <td key={d} className={!db.catalogs.calendar.find(c=>c.dayDate===d)?.studyDay?'off':''} onDragOver={e=>{if(editable)e.preventDefault()}} onDrop={e=>{e.preventDefault();const l=run.lessons.find(l=>l.id===Number(e.dataTransfer.getData('text/plain')));if(editable&&l&&!l.isFixed&&s)edit(l,d,s.id)}}>{run.lessons.filter(l=>l.lessonDate===d&&l.timeSlotId===s?.id&&visible(l)).map(l=>{const w=db.loads.find(w=>w.id===l.workloadId);return <button key={l.id} draggable={editable&&!l.isFixed} onDragStart={e=>e.dataTransfer.setData('text/plain',String(l.id))} className={'lesson type'+w?.lessonTypeId+(conflicts(db,run,l).length?' conflict':'')} onClick={()=>edit(l)}><strong>{title(l)} {l.isFixed?'🔒':''}</strong><small>{nameOf(db,'lesson-types',w?.lessonTypeId??null)} · ауд. {nameOf(db,'rooms',l.roomId)}</small><small>{user.role==='teacher'?w?.groupIds.map(g=>nameOf(db,'groups',g)).join(', '):nameOf(db,'teachers',w?.teacherId??null)}</small></button>})}</td>})}</tr>)}</tbody></table></div><p className="muted">Синий — лекция · зелёный — практика · жёлтый — лабораторная · красная рамка — конфликт</p>{editable&&<div className="panel"><h2>Неразмещённые занятия</h2>{run.lessons.filter(l=>!l.lessonDate).map(l=><button key={l.id} className="secondary" draggable onDragStart={e=>e.dataTransfer.setData('text/plain',String(l.id))} onClick={()=>edit(l)}>{title(l)} №{l.seqNumber}</button>)}{!run.lessons.some(l=>!l.lessonDate)&&<p>Все занятия размещены.</p>}</div>}{lesson&&<div className="overlay"><div className="modal"><h2>{title(lesson)}</h2><p>Аудитория: {nameOf(db,'rooms',lesson.roomId)}</p>{editable&&<><label>Дата<input type="date" value={date} onChange={e=>{setDate(e.target.value);setSlot(slotsFor(e.target.value)[0]?.id??0)}}/></label><label>Пара<select value={slot} onChange={e=>setSlot(Number(e.target.value))}>{slotsFor(date).map(s=><option key={s.id} value={s.id}>{s.pairNumber} · {s.startTime}</option>)}</select></label><label>Аудитория<select value={room} onChange={e=>setRoom(Number(e.target.value))}>{db.catalogs.rooms.map(r=><option key={r.id} value={r.id}>{r.number}</option>)}</select></label>{problems.map(p=><p className="error" key={p}>{p}</p>)}<div className="actions"><button disabled={lesson.isFixed||!!problems.length||!slot} onClick={()=>{if(candidate)change(candidate);setSelected(null)}}>Сохранить перенос</button><button className="secondary" disabled={!lesson.lessonDate} onClick={()=>{change({...lesson,isFixed:!lesson.isFixed});setMsg('Фиксация изменена')}}>{lesson.isFixed?'Снять фиксацию':'Зафиксировать'}</button><button className="danger" disabled={lesson.isFixed||!lesson.lessonDate} onClick={()=>{change({...lesson,lessonDate:null,timeSlotId:null,roomId:null});setSelected(null)}}>Снять с расписания</button></div></>}{msg&&<p>{msg}</p>}<button className="secondary" onClick={()=>setSelected(null)}>Закрыть</button></div></div>}</>}
+import { useEffect, useState } from 'react';
+import { nameOf } from '../types';
+import { http, isPreparedRun, type Conflict, type Move, type ScheduledLesson, type ServerData, type SolverRun } from '../api/http';
+import type { User } from '../types';
+
+const filters = { groups: 'groupId', teachers: 'teacherId', rooms: 'roomId' } as const;
+type Filter = keyof typeof filters | 'all';
+const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+function addDays(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function monday(date: string) {
+  return addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
+export default function Schedule({ db, user, run, reload }: {
+  db: ServerData;
+  user: User;
+  run?: SolverRun;
+  reload: () => Promise<void>;
+}) {
+  const today = new Date().toLocaleDateString('sv-SE');
+  const calendar = db.catalogs.calendar;
+  const calendarDates = calendar.map(row => String(row.dayDate)).sort();
+  const first = typeof run?.params.from === 'string' ? run.params.from : calendarDates[0];
+  const last = typeof run?.params.to === 'string' ? run.params.to : calendarDates.at(-1);
+  const initialDay = first && last && (today < first || today > last) ? first : today;
+  const [week, setWeek] = useState(() => monday(initialDay));
+  const [filter, setFilter] = useState<Filter>(user.role === 'dispatcher' ? 'all' : 'groups');
+  const [filterId, setFilterId] = useState<number>();
+  const [selected, setSelected] = useState<ScheduledLesson | null>(null);
+  const [move, setMove] = useState<Move>({ lessonDate: '', timeSlotId: 0, roomId: 0 });
+  const [result, setResult] = useState<{ key: string; lessons: ScheduledLesson[]; unplaced: ScheduledLesson[] }>();
+  const [preview, setPreview] = useState<Conflict[]>();
+  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<{ key: string; message: string }>();
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+
+  const runId = run?.id;
+  const editable = user.role === 'planner' && run?.status === 'FINISHED' && !run.approved;
+  const filterRows = filter === 'all' ? [] : db.catalogs[filter];
+  const filterValue = filterRows.find(row => row.id === filterId)?.id ?? filterRows[0]?.id;
+  const teacher = user.role === 'teacher';
+  const queryKey = teacher ? 'teacherId' : filter === 'all' ? undefined : filters[filter];
+  const queryId = teacher ? user.teacherId : filterValue;
+  const weekEnd = addDays(week, 6);
+  const query = JSON.stringify([runId, week, queryKey, queryId, editable, revision]);
+
+  useEffect(() => {
+    if (!runId) return;
+    let active = true;
+    const lessons = teacher ? http.myLessons(week, weekEnd)
+      : queryKey === undefined ? http.lessons(runId, week, weekEnd)
+      : queryId === undefined ? Promise.resolve([])
+        : http.lessons(runId, week, weekEnd, { key: queryKey, id: queryId });
+    Promise.all([lessons, editable ? http.unplaced(runId) : Promise.resolve([])])
+      .then(([placed, unplaced]) => {
+        if (active) setResult({ key: query, lessons: placed, unplaced });
+      })
+      .catch(failure => {
+        if (active) setLoadError({ key: query, message: (failure as Error).message });
+      });
+    return () => { active = false; };
+  }, [runId, week, weekEnd, queryId, queryKey, editable, query, teacher]);
+
+  const subjects = [...new Set(db.loads.filter(load => load.teacherId === user.teacherId)
+    .map(load => nameOf(db, 'disciplines', load.disciplineId)))];
+  const ownSubjects = teacher && subjects.length > 0 && <p>Дисциплины по нагрузке: {subjects.join(', ')}.</p>;
+
+  if (!run) return <><h1>{teacher ? 'Моё расписание' : 'Расписание'}</h1>{ownSubjects}<p>{user.role === 'planner' ? 'Нет доступного расписания.' : 'Планировщик пока не утвердил расписание.'}</p></>;
+
+  const slots = db.catalogs['time-slots'];
+  const pairs = [...new Set(slots.map(slot => Number(slot.pairNumber)))].sort((a, b) => a - b);
+  const dates = weekdays.map((_, index) => addDays(week, index));
+  const data = result?.key === query ? result : null;
+  const failure = loadError?.key === query ? loadError.message : '';
+  const day = (date: string) => calendar.find(row => row.dayDate === date);
+  const slotsFor = (date: string) => slots.filter(slot =>
+    slot.dayOfWeek === (day(date)?.worksAsDay ?? (new Date(`${date}T00:00:00Z`).getUTCDay() || 7)));
+  const loadFor = (lesson: ScheduledLesson) => db.loads.find(load => load.id === lesson.workloadId);
+  const title = (lesson: ScheduledLesson) => nameOf(db, 'disciplines', loadFor(lesson)?.disciplineId ?? null);
+
+  function open(lesson: ScheduledLesson, date = lesson.lessonDate ?? week, slot = lesson.timeSlotId) {
+    setSelected(lesson);
+    setMove({
+      lessonDate: date,
+      timeSlotId: slot ?? slotsFor(date)[0]?.id ?? 0,
+      roomId: lesson.roomId ?? db.catalogs.rooms[0]?.id ?? 0,
+    });
+    setPreview(undefined);
+    setError('');
+  }
+
+  function updateMove(next: Move) {
+    setMove(next);
+    setPreview(undefined);
+    setError('');
+  }
+
+  async function checkMove(lesson: ScheduledLesson) {
+    setBusy(true);
+    setError('');
+    try {
+      setPreview(await http.checkMove(lesson.id, move));
+    } catch (problem) {
+      setError((problem as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function change(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      setSelected(null);
+      setRevision(value => value + 1);
+      await reload();
+    } catch (problem) {
+      setError((problem as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <h1>{teacher ? 'Моё расписание' : 'Расписание занятий'}</h1>
+    {ownSubjects}
+    <p>Вариант №{run.id} · {run.approved ? 'Утверждённое расписание' : isPreparedRun(run) ? 'Подготовлен к расчёту' : 'Черновик'}</p>
+    {isPreparedRun(run) && <p>Ожидают размещения · {run.unplacedLessons}</p>}
+    <div className="toolbar">
+      <button className="secondary" aria-label="Предыдущая неделя" disabled={Boolean(first && week <= monday(first))}
+        onClick={() => setWeek(addDays(week, -7))}>←</button>
+      <strong>{week} — {weekEnd}</strong>
+      <button className="secondary" aria-label="Следующая неделя" disabled={Boolean(last && week >= monday(last))}
+        onClick={() => setWeek(addDays(week, 7))}>→</button>
+      {!teacher && <>
+        <select aria-label="Фильтр расписания" value={filter} onChange={event => {
+          setFilter(event.target.value as Filter);
+          setFilterId(undefined);
+        }}>
+          <option value="all">Все занятия</option>
+          <option value="groups">По группам</option>
+          <option value="teachers">По преподавателям</option>
+          <option value="rooms">По аудиториям</option>
+        </select>
+        {filter !== 'all' && <select aria-label="Значение фильтра" value={filterValue ?? ''} disabled={filterValue === undefined}
+          onChange={event => setFilterId(Number(event.target.value))}>
+          {filterRows.map(row => <option key={row.id} value={row.id}>{nameOf(db, filter, row.id)}</option>)}
+        </select>}
+      </>}
+    </div>
+    {failure ? <div className="panel error" role="alert">
+      <p>{failure}</p>
+      <button onClick={() => setRevision(value => value + 1)}>Повторить загрузку</button>
+    </div> : !data ? <p role="status">Загрузка занятий…</p> : <>
+      <p>Занятий за показанную неделю по выбранному фильтру: {data.lessons.length}.</p>
+      {!pairs.length && <p>В справочнике пока нет пар.</p>}
+      {!data.lessons.length && <p>На эту неделю занятий по выбранному фильтру нет.</p>}
+      {pairs.length > 0 && <div className="scheduleWrap"><table className="schedule">
+        <thead><tr><th>Пара</th>{dates.map((date, index) => <th key={date}>
+          {weekdays[index]}<br />{date.slice(8)}.{date.slice(5, 7)}
+        </th>)}</tr></thead>
+        <tbody>{pairs.map(pair => <tr key={pair}>
+          <th>{pair}</th>
+          {dates.map(date => {
+            const slot = slotsFor(date).find(item => item.pairNumber === pair);
+            const cell = data.lessons.filter(lesson => lesson.lessonDate === date && lesson.timeSlotId === slot?.id);
+            return <td key={date} className={day(date)?.studyDay ? '' : 'off'}
+              onDragOver={event => { if (editable && slot) event.preventDefault(); }}
+              onDrop={event => {
+                event.preventDefault();
+                const id = Number(event.dataTransfer.getData('text/plain'));
+                const lesson = [...data.lessons, ...data.unplaced].find(item => item.id === id);
+                if (editable && slot && lesson && !lesson.isFixed) open(lesson, date, slot.id);
+              }}>
+              {slot && <small>{String(slot.startTime).slice(0, 5)}</small>}
+              {cell.map(lesson => {
+                const load = loadFor(lesson);
+                return <button key={lesson.id} className={`lesson type${load?.lessonTypeId}`}
+                  draggable={editable && !lesson.isFixed}
+                  onDragStart={event => event.dataTransfer.setData('text/plain', String(lesson.id))}
+                  onClick={() => open(lesson)}>
+                  <strong>{title(lesson)} {lesson.isFixed ? '🔒' : ''}</strong>
+                  <small>{nameOf(db, 'lesson-types', load?.lessonTypeId ?? null)} · ауд. {nameOf(db, 'rooms', lesson.roomId)}</small>
+                  <small>{teacher ? load?.groupIds.map(id => nameOf(db, 'groups', id)).join(', ')
+                    : nameOf(db, 'teachers', load?.teacherId ?? null)}</small>
+                </button>;
+              })}
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table></div>}
+      {editable && <div className="panel">
+        <h2>Неразмещённые занятия</h2>
+        {!data.unplaced.length && <p>Все занятия размещены.</p>}
+        <div className="actions">{data.unplaced.map(lesson => <button key={lesson.id} className="secondary"
+          draggable={!lesson.isFixed} onDragStart={event => event.dataTransfer.setData('text/plain', String(lesson.id))}
+          onClick={() => open(lesson)}>{title(lesson)} №{lesson.seqNumber}</button>)}</div>
+      </div>}
+    </>}
+    {selected && <div className="overlay"><div className="modal">
+      <h2>{title(selected)}</h2>
+      <p>Аудитория · {nameOf(db, 'rooms', selected.roomId)}</p>
+      {selected.unplacedReason && <p>{selected.unplacedReason}</p>}
+      {editable && <>
+        <label>Дата<input type="date" disabled={busy || selected.isFixed} value={move.lessonDate}
+          onChange={event => updateMove({ ...move, lessonDate: event.target.value,
+            timeSlotId: slotsFor(event.target.value)[0]?.id ?? 0 })} /></label>
+        <label>Пара<select disabled={busy || selected.isFixed} value={move.timeSlotId || ''}
+          onChange={event => updateMove({ ...move, timeSlotId: Number(event.target.value) })}>
+          <option value="">Выберите пару</option>
+          {slotsFor(move.lessonDate).map(slot => <option key={slot.id} value={slot.id}>{slot.pairNumber} · {slot.startTime}</option>)}
+        </select></label>
+        <label>Аудитория<select disabled={busy || selected.isFixed} value={move.roomId || ''}
+          onChange={event => updateMove({ ...move, roomId: Number(event.target.value) })}>
+          <option value="">Выберите аудиторию</option>
+          {db.catalogs.rooms.map(room => <option key={room.id} value={room.id}>{room.number}</option>)}
+        </select></label>
+        {preview?.length === 0 && <p>Конфликтов нет.</p>}
+        {preview?.map((conflict, index) => <p key={index} className={conflict.hard ? 'error' : 'muted'}>
+          {conflict.hard ? 'Конфликт' : 'Предупреждение'} · {conflict.message}
+        </p>)}
+        <div className="actions">
+          <button className="secondary" disabled={busy || selected.isFixed || !move.lessonDate || !move.timeSlotId || !move.roomId}
+            onClick={() => void checkMove(selected)}>Проверить перенос</button>
+          <button disabled={busy || selected.isFixed || !move.lessonDate || !move.timeSlotId || !move.roomId || preview?.some(item => item.hard)}
+            onClick={() => void change(() => http.move(selected.id, move))}>Сохранить перенос</button>
+          <button className="secondary" disabled={busy || !selected.lessonDate}
+            onClick={() => void change(() => http.action(selected.id, selected.isFixed ? 'unfix' : 'fix'))}>
+            {selected.isFixed ? 'Снять фиксацию' : 'Зафиксировать'}
+          </button>
+          <button className="danger" disabled={busy || selected.isFixed || !selected.lessonDate}
+            onClick={() => void change(() => http.action(selected.id, 'unplace'))}>Снять с расписания</button>
+        </div>
+      </>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="secondary" disabled={busy} onClick={() => setSelected(null)}>Закрыть</button>
+    </div></div>}
+  </>;
+}

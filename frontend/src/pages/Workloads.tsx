@@ -1,2 +1,126 @@
-import {useState} from 'react';import type {DB,Load} from '../types';import {nameOf} from '../api/demo';
-export default function Workloads({db,update}:{db:DB;update:(d:DB)=>void}){const [draft,setDraft]=useState<Load|null>(null),[search,setSearch]=useState('');const fresh=()=>({id:Math.max(0,...db.loads.map(l=>l.id))+1,disciplineId:1,teacherId:1,lessonTypeId:1,groupIds:[1],totalHours:36,hoursPerLesson:2,requiredRoomTypeId:null});return <><div className="heading"><div><h1>Учебная нагрузка</h1><p>Закрепление преподавателей за занятиями</p></div><button onClick={()=>setDraft(fresh())}>+ Добавить нагрузку</button></div><div className="stats"><div>Позиций<strong>{db.loads.length}</strong></div><div>Академических часов<strong>{db.loads.reduce((s,l)=>s+l.totalHours,0)}</strong></div></div><input placeholder="Поиск по дисциплине" value={search} onChange={e=>setSearch(e.target.value)}/><div className="scheduleWrap"><table><thead><tr>{['Дисциплина','Преподаватель','Группы','Вид','Часы',''].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{db.loads.filter(l=>nameOf(db,'disciplines',l.disciplineId).toLowerCase().includes(search.toLowerCase())).map(l=><tr key={l.id}><td>{nameOf(db,'disciplines',l.disciplineId)}</td><td>{nameOf(db,'teachers',l.teacherId)}</td><td>{l.groupIds.map(g=>nameOf(db,'groups',g)).join(', ')}</td><td>{nameOf(db,'lesson-types',l.lessonTypeId)}</td><td>{l.totalHours}</td><td><button className="secondary" onClick={()=>setDraft({...l})}>Изменить</button></td></tr>)}</tbody></table></div>{draft&&<div className="overlay"><form className="modal" onSubmit={e=>{e.preventDefault();if(!draft.groupIds.length||draft.totalHours%draft.hoursPerLesson)return;update({...db,loads:[...db.loads.filter(l=>l.id!==draft.id),draft]});setDraft(null)}}><h2>Учебная нагрузка</h2>{([['Дисциплина','disciplines','disciplineId'],['Преподаватель','teachers','teacherId'],['Вид занятия','lesson-types','lessonTypeId'],['Тип аудитории','room-types','requiredRoomTypeId']] as const).map(([label,key,field])=><label key={field}>{label}<select value={draft[field]??''} onChange={e=>setDraft({...draft,[field]:e.target.value?Number(e.target.value):null})}>{field==='requiredRoomTypeId'&&<option value="">Любой</option>}{db.catalogs[key].map(r=><option key={r.id} value={r.id}>{nameOf(db,key,r.id)}</option>)}</select></label>)}<label>Группы</label>{db.catalogs.groups.map(g=><label className="check" key={g.id}><input type="checkbox" checked={draft.groupIds.includes(g.id)} onChange={e=>setDraft({...draft,groupIds:e.target.checked?[...draft.groupIds,g.id]:draft.groupIds.filter(id=>id!==g.id)})}/>{g.name}</label>)}{(['totalHours','hoursPerLesson'] as const).map((f,i)=><label key={f}>{i?'Часов на занятие':'Всего часов'}<input type="number" min="1" required value={draft[f]} onChange={e=>setDraft({...draft,[f]:Number(e.target.value)})}/></label>)}<button disabled={!draft.groupIds.length||!draft.hoursPerLesson||!!(draft.totalHours%draft.hoursPerLesson)}>Сохранить</button><button type="button" className="secondary" onClick={()=>setDraft(null)}>Отмена</button></form></div>}</>}
+import { useState } from 'react';
+import { nameOf } from '../types';
+import { http, type ServerData, type ServerLoad } from '../api/http';
+
+const fields = [
+  ['Дисциплина', 'disciplines', 'disciplineId'],
+  ['Преподаватель', 'teachers', 'teacherId'],
+  ['Вид занятия', 'lesson-types', 'lessonTypeId'],
+  ['Тип аудитории', 'room-types', 'requiredRoomTypeId'],
+] as const;
+
+export default function Workloads({ db, editable, reload }: {
+  db: ServerData;
+  editable: boolean;
+  reload: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<ServerLoad | null>(null);
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const canAdd = (['disciplines', 'teachers', 'lesson-types', 'groups'] as const)
+    .every(resource => db.catalogs[resource].length > 0);
+
+  function open(load: ServerLoad) {
+    setError('');
+    setDraft(load);
+  }
+
+  async function change(action: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      setDraft(null);
+      await reload();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <div className="heading">
+      <h1>Учебная нагрузка</h1>
+      {editable && <button disabled={!canAdd || busy} onClick={() => open({
+        id: 0,
+        disciplineId: db.catalogs.disciplines[0].id,
+        teacherId: db.catalogs.teachers[0].id,
+        lessonTypeId: db.catalogs['lesson-types'][0].id,
+        groupIds: [],
+        totalHours: 36,
+        hoursPerLesson: 2,
+        requiredRoomTypeId: null,
+        equipment: [],
+      })}>Добавить нагрузку</button>}
+    </div>
+    {editable && !canAdd && <p>Для добавления нагрузки заполните справочники дисциплин, преподавателей, видов занятий и групп.</p>}
+    <div className="stats">
+      <div>Позиций<strong>{db.loads.length}</strong></div>
+      <div>Академических часов<strong>{db.loads.reduce((total, load) => total + load.totalHours, 0)}</strong></div>
+    </div>
+    <input aria-label="Поиск по дисциплине" placeholder="Поиск по дисциплине" value={search}
+      onChange={event => setSearch(event.target.value)} />
+    {error && !draft && <p className="error" role="alert">{error}</p>}
+    <div className="scheduleWrap">
+      <table>
+        <thead><tr>{['Дисциплина', 'Преподаватель', 'Группы', 'Вид', 'Часы за семестр', ''].map(title => <th key={title}>{title}</th>)}</tr></thead>
+        <tbody>
+          {db.loads.filter(load => nameOf(db, 'disciplines', load.disciplineId).toLowerCase().includes(search.toLowerCase()))
+            .map(load => <tr key={load.id}>
+              <td>{nameOf(db, 'disciplines', load.disciplineId)}</td>
+              <td>{nameOf(db, 'teachers', load.teacherId)}</td>
+              <td>{load.groupIds.map(id => nameOf(db, 'groups', id)).join(', ')}</td>
+              <td>{nameOf(db, 'lesson-types', load.lessonTypeId)}</td>
+              <td>{load.totalHours}</td>
+              <td>{editable && <div className="actions">
+                <button className="secondary" disabled={busy} onClick={() => open(load)}>Изменить</button>
+                <button className="danger" disabled={busy} onClick={() => {
+                  if (confirm('Удалить эту позицию нагрузки?')) void change(() => http.removeLoad(load.id));
+                }}>Удалить</button>
+              </div>}</td>
+            </tr>)}
+        </tbody>
+      </table>
+    </div>
+    {draft && <div className="overlay">
+      <form className="modal" onSubmit={event => {
+        event.preventDefault();
+        void change(() => http.saveLoad(draft));
+      }}>
+        <h2>Учебная нагрузка</h2>
+        {fields.map(([title, resource, field]) => <label key={field}>
+          {title}
+          <select value={draft[field] ?? ''} disabled={busy}
+            onChange={event => setDraft({ ...draft, [field]: Number(event.target.value) || null })}>
+            {field === 'requiredRoomTypeId' && <option value="">Любой</option>}
+            {db.catalogs[resource].map(row => <option key={row.id} value={row.id}>{nameOf(db, resource, row.id)}</option>)}
+          </select>
+        </label>)}
+        <div>Группы</div>
+        {db.catalogs.groups.map(group => <label className="check" key={group.id}>
+          <input type="checkbox" disabled={busy} checked={draft.groupIds.includes(group.id)}
+            onChange={event => setDraft({
+              ...draft,
+              groupIds: event.target.checked ? [...draft.groupIds, group.id] : draft.groupIds.filter(id => id !== group.id),
+            })} />
+          {group.name}
+        </label>)}
+        <label>Академических часов за семестр
+          <input type="number" min="1" required disabled={busy} value={draft.totalHours}
+            onChange={event => setDraft({ ...draft, totalHours: Number(event.target.value) })} />
+        </label>
+        <label>Часов на занятие
+          <input type="number" min="1" required disabled={busy} value={draft.hoursPerLesson}
+            onChange={event => setDraft({ ...draft, hoursPerLesson: Number(event.target.value) })} />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <button disabled={busy || !draft.groupIds.length || !draft.hoursPerLesson || draft.totalHours % draft.hoursPerLesson !== 0}>
+          Сохранить
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => setDraft(null)}>Отмена</button>
+      </form>
+    </div>}
+  </>;
+}

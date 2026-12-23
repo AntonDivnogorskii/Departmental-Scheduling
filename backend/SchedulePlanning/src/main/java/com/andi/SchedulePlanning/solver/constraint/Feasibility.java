@@ -59,6 +59,7 @@ public final class Feasibility {
         Schedule schedule = new Schedule(problem);
         for (boolean fixedPass : new boolean[]{true, false}) {
             for (Task task : problem.tasks()) {
+
                 if (task.fixed() == fixedPass && task.initialPeriod() >= 0
                         && canPlace(schedule, task.index(), task.initialPeriod(), task.initialRoom())) {
                     schedule.place(task.index(), task.initialPeriod(), task.initialRoom());

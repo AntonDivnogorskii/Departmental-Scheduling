@@ -21,6 +21,12 @@
 	</properties>
 
 	<dependencies>
+        <!-- NEW: BCrypt для хранения паролей. -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+            <version>6.5.1</version>
+        </dependency>
 		<!-- REST (Spring MVC + встроенный Tomcat) -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

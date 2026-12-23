@@ -70,7 +70,12 @@ public class ProblemLoader {
     }
 
     public Problem load(Integer runId, Set<PeriodType> periodTypes) {
-        PeriodGrid grid = buildPeriods(periodTypes);
+        return load(runId, periodTypes, null, null);
+    }
+
+    /** NEW: ограничивает периоды календарём конкретного варианта. */
+    public Problem load(Integer runId, Set<PeriodType> periodTypes, LocalDate from, LocalDate to) {
+        PeriodGrid grid = buildPeriods(periodTypes, from, to);
         StudyPeriod[] periods = grid.periods();
         int periodCount = periods.length;
 
@@ -266,9 +271,11 @@ public class ProblemLoader {
     // ------------------------------------------------------------------
 
     /** Периоды: учебные дни календаря × слоты, относящиеся к дню недели этого дня (с учётом рабочей субботы). */
-    private PeriodGrid buildPeriods(Set<PeriodType> periodTypes) {
+    private PeriodGrid buildPeriods(Set<PeriodType> periodTypes, LocalDate from, LocalDate to) {
         List<CalendarDay> days = calendarDayRepository.findAllByOrderByDateAsc().stream()
                 .filter(day -> day.isStudyDay() && periodTypes.contains(day.getPeriodType()))
+                .filter(day -> from == null || !day.getDate().isBefore(from))
+                .filter(day -> to == null || !day.getDate().isAfter(to))
                 .toList();
 
         Map<Integer, List<TimeSlot>> slotsByWeekday = new HashMap<>();

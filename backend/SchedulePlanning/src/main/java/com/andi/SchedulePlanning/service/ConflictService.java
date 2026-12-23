@@ -62,11 +62,13 @@ public class ConflictService {
         List<ConflictDto> conflicts = new ArrayList<>();
         Workload workload = lesson.getWorkload();
 
-        // другие занятия этого же запуска в ту же пару того же дня
+        // NEW: проверяем все пересекающиеся по времени занятия того же дня.
         List<Lesson> others = lessonRepository
-                .findAllBySolverRunIdAndLessonDateAndTimeSlotId(lesson.getSolverRun().getId(), date, slot.getId())
+                .findInPeriod(lesson.getSolverRun().getId(), date, date)
                 .stream()
                 .filter(other -> !other.getId().equals(lesson.getId()))
+                .filter(other -> slot.getStartTime().isBefore(other.getTimeSlot().getEndTime())
+                        && other.getTimeSlot().getStartTime().isBefore(slot.getEndTime()))
                 .toList();
 
         checkCalendar(date, slot, conflicts);

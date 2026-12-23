@@ -50,6 +50,10 @@ public class SolverRunService {
         if (run.getStatus() != SolverStatus.FINISHED) {
             throw new BusinessRuleException("Утвердить можно только завершённый расчёт");
         }
+        // NEW: в утверждённом варианте должна быть размещена вся нагрузка.
+        if (lessonRepository.countBySolverRunIdAndLessonDateIsNull(id) > 0) {
+            throw new BusinessRuleException("Сначала разместите все занятия варианта");
+        }
         repository.findByApprovedTrue().ifPresent(previous -> previous.setApproved(false));
         // сначала снимаем признак у прежнего (частичный уникальный индекс в БД), потом ставим новый
         repository.flush();
